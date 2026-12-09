@@ -8,6 +8,7 @@ import io.github.sammeeeeeeee.p1ll.domain.buildCells
 import io.github.sammeeeeeeee.p1ll.domain.indexDoses
 import io.github.sammeeeeeeee.p1ll.domain.matchSlots
 import io.github.sammeeeeeeee.p1ll.domain.pastDoses
+import io.github.sammeeeeeeee.p1ll.domain.revise
 import io.github.sammeeeeeeee.p1ll.domain.slotTime
 import io.github.sammeeeeeeee.p1ll.domain.slotsOn
 import io.github.sammeeeeeeee.p1ll.reminders.Notifications
@@ -34,8 +35,12 @@ class Store(private val context: Context, val db: P1llDb, val settings: Settings
     val pills: Flow<List<Pill>> = db.pills().observeAll()
     val doses: Flow<List<Dose>> = db.doses().observeAll()
 
-    /** [backfill] marks every dose between a backdated start and now as taken. */
-    suspend fun save(pill: Pill, backfill: Boolean = false): Long {
+    /**
+     * An edit to what's due applies from today; earlier days keep what they had (see [revise]).
+     * [backfill] marks every dose between a backdated start and now as taken.
+     */
+    suspend fun save(edited: Pill, backfill: Boolean = false): Long {
+        val pill = if (edited.id == 0L) edited else db.pills().get(edited.id)?.revise(edited, ZonedDateTime.now()) ?: edited
         val id = if (pill.id == 0L) db.pills().insert(pill) else pill.id.also { db.pills().update(pill) }
         if (backfill) fillHistory(pill.copy(id = id))
         Reminders.sync(context)

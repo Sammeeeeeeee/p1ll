@@ -1,5 +1,6 @@
 package io.github.sammeeeeeeee.p1ll.data
 
+import io.github.sammeeeeeeee.p1ll.domain.asOf
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -21,7 +22,7 @@ object Export {
             ExportFormat.JSON -> json(pills, doses)
         }
 
-    /** One row per logged dose, with its pill's name and strength, in local time. */
+    /** One row per logged dose, with its pill's name and the strength it had that day, in local time. */
     fun csv(pills: List<Pill>, doses: List<Dose>, zone: ZoneId): String {
         val byId = pills.associateBy { it.id }
         val rows = doses.sortedWith(compareBy({ it.day }, { it.minute })).map { d ->
@@ -30,7 +31,7 @@ object Export {
                 LocalDate.ofEpochDay(d.day).toString(),
                 "%02d:%02d".format(Locale.ROOT, d.minute / 60, d.minute % 60),
                 pill?.name.orEmpty(),
-                pill?.strength.orEmpty(),
+                pill?.asOf(d.day)?.strength.orEmpty(),
                 d.status.name.lowercase(),
                 Instant.ofEpochMilli(d.at).atZone(zone).toOffsetDateTime().toString(),
             )
@@ -65,6 +66,7 @@ object Export {
         .put("unit", unit.name)
         .put("refillAt", refillAt ?: JSONObject.NULL)
         .put("createdAt", createdAt)
+        .put("history", JSONArray(history.map { it.toJson() }))
 
     private fun Dose.toJson() = JSONObject()
         .put("id", id)

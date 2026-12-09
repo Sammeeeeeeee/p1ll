@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sammeeeeeeee.p1ll.data.DoseStatus
 import io.github.sammeeeeeeee.p1ll.domain.Slot
 import io.github.sammeeeeeeee.p1ll.domain.SlotStatus
+import io.github.sammeeeeeeee.p1ll.domain.asOf
 import io.github.sammeeeeeeee.p1ll.domain.buildCells
 import io.github.sammeeeeeeee.p1ll.domain.isActiveOn
 import io.github.sammeeeeeeee.p1ll.domain.on
@@ -69,15 +70,15 @@ fun DaySheet(
     val feedback = LocalFeedback.current
     val zone = snapshot.now.zone
     val pills = snapshot.pills.filter { pillId == null || it.id == pillId }
-    val rows = pills.filter { !it.asNeeded }.flatMap { p -> p.plan(day, zone, snapshot.index).map { p to it } }
+    val rows = pills.filter { !it.asOf(day).asNeeded }.flatMap { p -> p.plan(day, zone, snapshot.index).map { p to it } }
         .sortedBy { it.second.minute }
-    val extras = pills.filter { it.asNeeded }.flatMap { p ->
+    val extras = pills.filter { it.asOf(day).asNeeded }.flatMap { p ->
         snapshot.index.on(p.id, day).filter { it.status == DoseStatus.TAKEN }.map { p to it }
     }.sortedBy { it.second.at }
     val cell = buildCells(pills, snapshot.index, day, day, zone, includeOptional = pillId != null).first()
     val accent = if (pillId != null && pills.isNotEmpty()) pillColor(pills.first().color, c.dark) else c.accent
     val editable = day <= snapshot.today
-    val loggable = if (editable) pills.filter { it.asNeeded && it.isActiveOn(day) } else emptyList()
+    val loggable = if (editable) pills.filter { it.asOf(day).asNeeded && it.isActiveOn(day) } else emptyList()
     var addingFor by remember { mutableStateOf<Long?>(null) }
 
     ModalBottomSheet(

@@ -41,14 +41,23 @@ private val Step = 14.dp
  * One dose, drawn: a glyph per pill, drop, puff or patch, the last cut in half for a half. Liquids
  * get a part-filled cup (or the syringe) and the volume, weights a weight and the grams. More than
  * four, or an odd fraction, is one glyph and a count. The [strength] sits under it, right-aligned,
- * so everything about the dose stays on the right of the row.
+ * so everything about the dose stays on the right of the row. [glyph] goes on a lone counted glyph,
+ * so it can carry the pill into its own screen.
  */
 @Composable
-fun DoseMark(amount: Double, unit: DoseUnit, shape: PillShape, color: Color, modifier: Modifier = Modifier, strength: String = "") {
+fun DoseMark(
+    amount: Double,
+    unit: DoseUnit,
+    shape: PillShape,
+    color: Color,
+    modifier: Modifier = Modifier,
+    strength: String = "",
+    glyph: Modifier = Modifier,
+) {
     val c = P1ll.colors
     val described = listOf(Describe.amount(amount, unit, shape), strength.trim()).filter { it.isNotEmpty() }.joinToString(", ")
     Column(modifier.clearAndSetSemantics { contentDescription = described }, horizontalAlignment = Alignment.End) {
-        Amount(amount, unit, shape, color)
+        Amount(amount, unit, shape, color, glyph)
         if (strength.isNotBlank()) {
             Text(
                 strength.trim(),
@@ -63,7 +72,7 @@ fun DoseMark(amount: Double, unit: DoseUnit, shape: PillShape, color: Color, mod
 }
 
 @Composable
-private fun Amount(amount: Double, unit: DoseUnit, shape: PillShape, color: Color) {
+private fun Amount(amount: Double, unit: DoseUnit, shape: PillShape, color: Color, glyph: Modifier) {
     val c = P1ll.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (unit != DoseUnit.COUNT) {
@@ -82,7 +91,7 @@ private fun Amount(amount: Double, unit: DoseUnit, shape: PillShape, color: Colo
         val drawn = halves == Math.rint(halves) && amount in 0.5..4.0
         val count = if (drawn) ceil(amount).toInt() else 1
         val half = drawn && halves.toInt() % 2 == 1
-        Canvas(Modifier.size(Each + Step * (count - 1), Each)) {
+        Canvas((if (count == 1) glyph else Modifier).size(Each + Step * (count - 1), Each)) {
             val each = Each.toPx()
             val step = Step.toPx()
             repeat(count) { i ->

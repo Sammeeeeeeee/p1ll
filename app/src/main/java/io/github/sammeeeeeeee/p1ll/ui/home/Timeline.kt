@@ -235,25 +235,14 @@ fun DoseRowView(
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).padding(top = 11.dp, bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PillGlyph(
-                        pill.shape,
-                        color,
-                        (if (row.primary) Modifier.shared("glyph-${pill.id}") else Modifier)
-                            .size(20.dp)
-                            .graphicsLayer { alpha = glyphAlpha },
-                        badge = false,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        pill.name,
-                        style = Type.headline,
-                        color = nameColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (row.primary) Modifier.shared("name-${pill.id}") else Modifier,
-                    )
-                }
+                Text(
+                    pill.name,
+                    style = Type.headline,
+                    color = nameColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (row.primary) Modifier.shared("name-${pill.id}") else Modifier,
+                )
                 val m = meta(pill, showStock = row.primary)
                 if (m.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
@@ -268,6 +257,7 @@ fun DoseRowView(
                 color,
                 Modifier.padding(top = 13.dp, bottom = 12.dp).graphicsLayer { alpha = glyphAlpha },
                 strength = pill.strength,
+                glyph = if (row.primary) Modifier.shared("glyph-${pill.id}") else Modifier,
             )
             Box(Modifier.heightIn(min = 46.dp).padding(top = 5.dp), contentAlignment = Alignment.TopEnd) {
                 val trailing: Trailing? = when {
@@ -359,7 +349,8 @@ private fun Node(
     val c = P1ll.colors
     val railPhase = LocalRailPhase.current
     val railColor = lerp(c.line, c.ink3, 0.3f)
-    val nodeBg = if (due) wash(color, c.dark, c.surface) else c.bg
+    val tint = wash(color, c.dark, c.surface)
+    val nodeBg = if (due) tint else c.bg
     val fill by animateFloatAsState(if (status == SlotStatus.TAKEN) 1f else 0f, spring(0.55f, 420f), label = "node")
     val check by animateFloatAsState(
         if (status == SlotStatus.TAKEN) 1f else 0f,
@@ -416,8 +407,9 @@ private fun Node(
                         style = Stroke(if (due) 2.5.dp.toPx() else 2.dp.toPx()),
                     )
                     if (due) drawCircle(color.copy(alpha = 0.18f), r - 2.dp.toPx(), center)
-                    if (fill > 0f) drawCircle(color, (r + 1.dp.toPx()) * fill, center)
-                    if (check > 0f) drawCheck(checkPath, center, r, check, onColor(color))
+                    // Taken settles into a pale disc with a tick in the pill's colour, so done doses stay quieter than due ones.
+                    if (fill > 0f) drawCircle(tint, (r + 1.dp.toPx()) * fill, center)
+                    if (check > 0f) drawCheck(checkPath, center, r, check, color)
                 }
             }
             if (burst.value < 1f) drawBurst(center, r, burst.value, color)

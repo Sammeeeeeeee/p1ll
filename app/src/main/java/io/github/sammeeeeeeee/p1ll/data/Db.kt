@@ -68,7 +68,7 @@ interface DoseDao {
     suspend fun delete(id: Long)
 }
 
-@Database(entities = [Pill::class, Dose::class], version = 2, exportSchema = true)
+@Database(entities = [Pill::class, Dose::class], version = 3, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class P1llDb : RoomDatabase() {
     abstract fun pills(): PillDao
@@ -76,7 +76,7 @@ abstract class P1llDb : RoomDatabase() {
 
     companion object {
         fun create(context: Context) =
-            Room.databaseBuilder(context, P1llDb::class.java, "p1ll.db").addMigrations(MIGRATION_1_2).build()
+            Room.databaseBuilder(context, P1llDb::class.java, "p1ll.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }
 
@@ -103,5 +103,12 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         )
         db.execSQL("DROP TABLE `pills`")
         db.execSQL("ALTER TABLE `pills_new` RENAME TO `pills`")
+    }
+}
+
+/** Pills keep the regimens they had before an edit. Existing pills start with none. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `pills` ADD COLUMN `history` TEXT NOT NULL DEFAULT ''")
     }
 }
