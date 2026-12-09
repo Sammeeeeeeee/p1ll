@@ -505,7 +505,8 @@ private fun Hero(state: HomeState, modifier: Modifier = Modifier) {
 private fun StatsRow(state: HomeState) {
     val countUp = rememberFirstTime("stats")
     Row(Modifier.fillMaxWidth()) {
-        state.stats.adherence?.let { Stat(it, "30 days", Modifier.weight(1f), suffix = "%", color = P1ll.colors.accent, countUp = countUp) }
+        state.stats.week?.let { Stat(it, "7 days", Modifier.weight(1f), suffix = "%", color = P1ll.colors.accent, countUp = countUp) }
+        state.stats.month?.let { Stat(it, "30 days", Modifier.weight(1f), suffix = "%", color = P1ll.colors.accent, countUp = countUp) }
     }
 }
 

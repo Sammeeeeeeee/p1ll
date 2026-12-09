@@ -139,7 +139,8 @@ fun DetailScreen(pillId: Long, snapshot: Snapshot, actions: DetailActions) {
                 Row(Modifier.fillMaxWidth()) {
                     if (!pill.asNeeded) {
                         BigStat(stat.streak, "day streak", Modifier.weight(1f))
-                        stat.adherence?.let { BigStat(it, "30 days", Modifier.weight(1f), "%") }
+                        stat.week?.let { BigStat(it, "7 days", Modifier.weight(1f), "%") }
+                        stat.month?.let { BigStat(it, "30 days", Modifier.weight(1f), "%") }
                     } else {
                         BigStat(stat.taken, "taken", Modifier.weight(1f))
                     }

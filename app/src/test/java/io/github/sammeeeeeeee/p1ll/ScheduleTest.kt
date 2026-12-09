@@ -113,7 +113,7 @@ class ScheduleTest {
     }
 
     @Test
-    fun streakSkipsEmptyDaysAndCountsTodayOnlyWhenKept() {
+    fun streakSkipsEmptyDaysAndCountsTodayOnlyWhenComplete() {
         val t = SlotStatus.TAKEN
         val p = SlotStatus.PENDING
         val cells = listOf(
@@ -124,8 +124,23 @@ class ScheduleTest {
             DayCell(monday, listOf(t, p)),
         )
         assertEquals(2, stats(cells, monday, 0).streak)
-        val kept = cells.dropLast(1) + DayCell(monday, listOf(t, SlotStatus.SKIPPED))
-        assertEquals(3, stats(kept, monday, 0).streak)
+        val done = cells.dropLast(1) + DayCell(monday, listOf(t, t))
+        assertEquals(3, stats(done, monday, 0).streak)
+        // A skip breaks it like a miss.
+        val skipped = cells.dropLast(1) + DayCell(monday, listOf(t, SlotStatus.SKIPPED))
+        assertEquals(2, stats(skipped, monday, 0).streak)
+        assertEquals(0, stats(cells.take(3) + DayCell(monday - 1, listOf(SlotStatus.SKIPPED)), monday, 0).streak)
+    }
+
+    @Test
+    fun weekAndMonthCountSkipsAsNotTaken() {
+        val t = SlotStatus.TAKEN
+        val cells = (monday - 30 until monday).map { d ->
+            DayCell(d, if (d >= monday - 7) listOf(t, SlotStatus.SKIPPED) else listOf(t, t))
+        } + DayCell(monday, listOf(SlotStatus.PENDING))
+        val s = stats(cells, monday, 0)
+        assertEquals(50, s.week)
+        assertEquals(88, s.month) // 53 of 60
     }
 
     @Test

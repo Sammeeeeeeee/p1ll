@@ -161,7 +161,6 @@ fun handledLookup(pill: Pill, zone: ZoneId, index: DoseIndex): (Long, Int) -> Bo
 /** One square of the history chart: the day's required doses in time order. */
 data class DayCell(val day: Long, val slots: List<SlotStatus>) {
     val complete get() = slots.isNotEmpty() && slots.all { it == SlotStatus.TAKEN }
-    val kept get() = slots.isNotEmpty() && slots.none { it == SlotStatus.PENDING } && slots.any { it == SlotStatus.TAKEN }
 }
 
 fun buildCells(
@@ -182,24 +181,30 @@ fun buildCells(
     }
 }
 
-data class Stats(val streak: Int, val adherence: Int?, val taken: Int)
+/**
+ * [streak] counts days in a row with every dose taken; a skip breaks it like a miss, and today
+ * counts once it's complete. [week] and [month] are the share of doses taken over the 7 and 30
+ * days before today (skipped and missed alike count against it), or null when none were due.
+ */
+data class Stats(val streak: Int, val week: Int?, val month: Int?, val taken: Int)
 
 fun stats(cells: List<DayCell>, today: Long, taken: Int): Stats {
     val byDay = cells.associateBy { it.day }
     var streak = 0
-    if (byDay[today]?.kept == true) streak++
+    if (byDay[today]?.complete == true) streak++
     var day = today - 1
     while (true) {
         val cell = byDay[day] ?: break
         if (cell.slots.isEmpty()) { day--; continue }
-        if (!cell.kept) break
+        if (!cell.complete) break
         streak++
         day--
     }
-    val window = cells.filter { it.day in (today - 30) until today }.flatMap { it.slots }
-    val adherence = if (window.isEmpty()) null
-    else (window.count { it == SlotStatus.TAKEN } * 100f / window.size).toInt()
-    return Stats(streak, adherence, taken)
+    fun share(days: Int): Int? {
+        val window = cells.filter { it.day in (today - days) until today }.flatMap { it.slots }
+        return if (window.isEmpty()) null else (window.count { it == SlotStatus.TAKEN } * 100f / window.size).toInt()
+    }
+    return Stats(streak, share(7), share(30), taken)
 }
 
 /**
