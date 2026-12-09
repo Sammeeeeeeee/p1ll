@@ -2,6 +2,7 @@ package io.github.sammeeeeeeee.p1ll.domain
 
 import io.github.sammeeeeeeee.p1ll.data.Dose
 import io.github.sammeeeeeeee.p1ll.data.DoseStatus
+import io.github.sammeeeeeeee.p1ll.data.PastRegimen
 import io.github.sammeeeeeeee.p1ll.data.Pill
 import io.github.sammeeeeeeee.p1ll.data.ScheduleType
 import java.time.Instant
@@ -34,29 +35,55 @@ fun DoseIndex.on(pillId: Long, day: Long): List<Dose> = this[pillId]?.get(day).o
 /** Monday = 0 … Sunday = 6. */
 fun weekdayIndex(day: Long): Int = LocalDate.ofEpochDay(day).dayOfWeek.value - 1
 
-fun Pill.isActiveOn(day: Long): Boolean {
-    if (day < startDay) return false
-    if (endDay != null && day > endDay) return false
-    return when (schedule) {
-        ScheduleType.DAILY, ScheduleType.AS_NEEDED -> true
-        ScheduleType.WEEKDAYS -> weekdays and (1 shl weekdayIndex(day)) != 0
-        ScheduleType.INTERVAL -> (day - startDay) % intervalDays.coerceAtLeast(1) == 0L
-    }
-}
+/**
+ * The pill as it stood on [day]: an edit applies from the day it was made, so earlier days keep
+ * the regimen they had. For showing a day; plan with the pill itself.
+ */
+fun Pill.asOf(day: Long): Pill = history.firstOrNull { day < it.until }?.let { withRegimen(it.regimen) } ?: this
 
 /**
- * Scheduled minutes for [day]. A pill that starts on the day it was added skips slots that had
- * long passed by then; a backdated pill counts every slot.
+ * [edited] saved over this pill at [now]. A changed regimen takes over from today and the old one
+ * is kept for the days before; one that hasn't run a full day yet is simply replaced.
+ */
+fun Pill.revise(edited: Pill, now: ZonedDateTime): Pill {
+    val kept = edited.copy(history = history)
+    val today = now.toLocalDate().toEpochDay()
+    val since = maxOf(history.lastOrNull()?.until ?: startDay, edited.startDay)
+    if (edited.regimen == regimen || since >= today) return kept
+    return kept.copy(history = history + PastRegimen(regimen, today, now.toInstant().toEpochMilli()))
+}
+
+private fun Pill.inCourse(day: Long) = day >= startDay && (endDay == null || day <= endDay)
+
+/** Whether this pill's own schedule falls on [day], ignoring its history and course. */
+private fun Pill.fallsOn(day: Long): Boolean = when (schedule) {
+    ScheduleType.DAILY, ScheduleType.AS_NEEDED -> true
+    ScheduleType.WEEKDAYS -> weekdays and (1 shl weekdayIndex(day)) != 0
+    ScheduleType.INTERVAL -> (day - startDay) % intervalDays.coerceAtLeast(1) == 0L
+}
+
+fun Pill.isActiveOn(day: Long): Boolean = inCourse(day) && asOf(day).fallsOn(day)
+
+private fun Pill.ownSlots(day: Long): List<Int> = if (asNeeded || !fallsOn(day)) emptyList() else times
+
+/**
+ * Scheduled minutes for [day], from the regimen in force that day. On the day a pill is added, or
+ * its regimen changed, slots that had long passed by then keep to what came before: nothing for a
+ * new pill, the old regimen for an edit. A backdated pill counts every slot.
  */
 fun Pill.slotsOn(day: Long, zone: ZoneId): List<Int> {
-    if (asNeeded || !isActiveOn(day)) return emptyList()
-    val created = Instant.ofEpochMilli(createdAt).atZone(zone)
-    val createdDay = created.toLocalDate().toEpochDay()
-    if (createdDay == day && startDay >= createdDay) {
-        val cutoff = created.hour * 60 + created.minute - CREATION_GRACE_MIN
-        return times.filter { it >= cutoff }
-    }
-    return times
+    if (!inCourse(day)) return emptyList()
+    val k = history.indexOfFirst { day < it.until }.takeIf { it >= 0 } ?: history.size
+    val own = (if (k < history.size) withRegimen(history[k].regimen) else this).ownSlots(day)
+    val (from, setAt) = if (k == 0) startDay to createdAt else history[k - 1].until to history[k - 1].at
+    val set = Instant.ofEpochMilli(setAt).atZone(zone)
+    if (from != day || set.toLocalDate().toEpochDay() != day) return own
+    val cutoff = set.hour * 60 + set.minute - CREATION_GRACE_MIN
+    if (k == 0) return own.filter { it >= cutoff }
+    val before = withRegimen(history[k - 1].regimen).ownSlots(day)
+    // As many doses as before: they moved, so each keeps its old time if that had passed, and isn't owed twice.
+    if (before.size == own.size) return before.zip(own) { old, new -> if (old < cutoff) old else new }.distinct().sorted()
+    return (before.filter { it < cutoff } + own.filter { it >= cutoff }).sorted()
 }
 
 /**
@@ -86,6 +113,13 @@ fun DoseStatus.toSlot() = when (this) {
 
 fun Pill.plan(day: Long, zone: ZoneId, index: DoseIndex): List<Slot> =
     matchSlots(id, day, slotsOn(day, zone), index.on(id, day))
+
+/**
+ * Once its day is over, a dose nobody took or skipped shows as skipped. Nothing is stored, so a
+ * reminder still open after midnight keeps working and the dose can still be marked taken.
+ */
+fun List<Slot>.settled(today: Long): List<Slot> =
+    map { if (it.status == SlotStatus.PENDING && it.day < today) it.copy(status = SlotStatus.SKIPPED) else it }
 
 fun slotTime(day: Long, minute: Int, zone: ZoneId): ZonedDateTime =
     LocalDate.ofEpochDay(day).atTime(minute / 60, minute % 60).atZone(zone)
@@ -134,7 +168,6 @@ fun handledLookup(pill: Pill, zone: ZoneId, index: DoseIndex): (Long, Int) -> Bo
 /** One square of the history chart: the day's required doses in time order. */
 data class DayCell(val day: Long, val slots: List<SlotStatus>) {
     val complete get() = slots.isNotEmpty() && slots.all { it == SlotStatus.TAKEN }
-    val kept get() = slots.isNotEmpty() && slots.none { it == SlotStatus.PENDING } && slots.any { it == SlotStatus.TAKEN }
 }
 
 fun buildCells(
@@ -142,51 +175,59 @@ fun buildCells(
     index: DoseIndex,
     from: Long,
     to: Long,
+    today: Long,
     zone: ZoneId,
     includeOptional: Boolean = false,
 ): List<DayCell> {
-    val counted = pills.filter { !it.asNeeded && (includeOptional || !it.optional) }
     return (from..to).map { day ->
-        val slots = counted
-            .flatMap { it.plan(day, zone, index) }
+        val slots = pills
+            .filter { p -> p.asOf(day).let { !it.asNeeded && (includeOptional || !it.optional) } }
+            .flatMap { it.plan(day, zone, index).settled(today) }
             .sortedBy { it.minute }
             .map { it.status }
         DayCell(day, slots)
     }
 }
 
-data class Stats(val streak: Int, val adherence: Int?, val taken: Int)
+/**
+ * [streak] counts days in a row with every dose taken; a skip breaks it like a miss, and today
+ * counts once it's complete. [week] and [month] are the share of doses taken over the 7 and 30
+ * days before today (skipped and missed alike count against it), or null when none were due.
+ */
+data class Stats(val streak: Int, val week: Int?, val month: Int?, val taken: Int)
 
 fun stats(cells: List<DayCell>, today: Long, taken: Int): Stats {
     val byDay = cells.associateBy { it.day }
     var streak = 0
-    if (byDay[today]?.kept == true) streak++
+    if (byDay[today]?.complete == true) streak++
     var day = today - 1
     while (true) {
         val cell = byDay[day] ?: break
         if (cell.slots.isEmpty()) { day--; continue }
-        if (!cell.kept) break
+        if (!cell.complete) break
         streak++
         day--
     }
-    val window = cells.filter { it.day in (today - 30) until today }.flatMap { it.slots }
-    val adherence = if (window.isEmpty()) null
-    else (window.count { it == SlotStatus.TAKEN } * 100f / window.size).toInt()
-    return Stats(streak, adherence, taken)
+    fun share(days: Int): Int? {
+        val window = cells.filter { it.day in (today - days) until today }.flatMap { it.slots }
+        return if (window.isEmpty()) null else (window.count { it == SlotStatus.TAKEN } * 100f / window.size).toInt()
+    }
+    return Stats(streak, share(7), share(30), taken)
 }
 
 /**
- * An earlier day as it stands now: every pill that was due, with missed doses still pending so
- * they can be filled in. As-needed pills carry what was logged that day.
+ * An earlier day as it stands now: every pill that was due, with anything not taken settled as
+ * skipped, and still open to be marked taken. As-needed pills carry what was logged that day.
  */
 fun buildPastDay(pills: List<Pill>, index: DoseIndex, day: Long, zone: ZoneId): List<PillToday> =
-    pills.filter { it.isActiveOn(day) }.mapNotNull { pill ->
+    pills.filter { it.isActiveOn(day) }.mapNotNull { current ->
+        val pill = current.asOf(day)
         val taken = index.on(pill.id, day).filter { it.status == DoseStatus.TAKEN }
         val last = taken.maxOfOrNull { it.at }
         if (pill.asNeeded) return@mapNotNull PillToday(pill, emptyList(), Phase.AS_NEEDED, null, null, taken.size, last)
-        val slots = pill.plan(day, zone, index)
+        val slots = current.plan(day, zone, index).settled(day + 1)
         if (slots.isEmpty()) return@mapNotNull null
-        val target = slots.firstOrNull { it.status == SlotStatus.PENDING }
+        val target = slots.firstOrNull { it.status != SlotStatus.TAKEN }
         PillToday(pill, slots, if (target == null) Phase.DONE else Phase.DUE, target, null, taken.size, last)
     }.sortedWith(compareBy<PillToday> { it.phase.ordinal }.thenBy { it.pill.name.lowercase() })
 

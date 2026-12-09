@@ -6,6 +6,7 @@ import io.github.sammeeeeeeee.p1ll.data.Pill
 import io.github.sammeeeeeeee.p1ll.data.ScheduleType
 import io.github.sammeeeeeeee.p1ll.domain.DayCell
 import io.github.sammeeeeeeee.p1ll.domain.Phase
+import io.github.sammeeeeeeee.p1ll.domain.asOf
 import io.github.sammeeeeeeee.p1ll.domain.SlotStatus
 import io.github.sammeeeeeeee.p1ll.domain.buildCells
 import io.github.sammeeeeeeee.p1ll.domain.buildPastDay
@@ -15,6 +16,7 @@ import io.github.sammeeeeeeee.p1ll.domain.isActiveOn
 import io.github.sammeeeeeeee.p1ll.domain.matchSlots
 import io.github.sammeeeeeeee.p1ll.domain.nextDose
 import io.github.sammeeeeeeee.p1ll.domain.pastDoses
+import io.github.sammeeeeeeee.p1ll.domain.revise
 import io.github.sammeeeeeeee.p1ll.domain.slotsOn
 import io.github.sammeeeeeeee.p1ll.domain.stats
 import org.junit.Assert.assertEquals
@@ -106,12 +108,12 @@ class ScheduleTest {
             pill(2, optional = true),
             pill(3, schedule = ScheduleType.AS_NEEDED, times = emptyList()),
         )
-        val cells = buildCells(pills, indexDoses(listOf(dose(monday, 8 * 60))), monday, monday, zone)
+        val cells = buildCells(pills, indexDoses(listOf(dose(monday, 8 * 60))), monday, monday, monday, zone)
         assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.PENDING), cells.single().slots)
     }
 
     @Test
-    fun streakSkipsEmptyDaysAndCountsTodayOnlyWhenKept() {
+    fun streakSkipsEmptyDaysAndCountsTodayOnlyWhenComplete() {
         val t = SlotStatus.TAKEN
         val p = SlotStatus.PENDING
         val cells = listOf(
@@ -122,8 +124,33 @@ class ScheduleTest {
             DayCell(monday, listOf(t, p)),
         )
         assertEquals(2, stats(cells, monday, 0).streak)
-        val kept = cells.dropLast(1) + DayCell(monday, listOf(t, SlotStatus.SKIPPED))
-        assertEquals(3, stats(kept, monday, 0).streak)
+        val done = cells.dropLast(1) + DayCell(monday, listOf(t, t))
+        assertEquals(3, stats(done, monday, 0).streak)
+        // A skip breaks it like a miss.
+        val skipped = cells.dropLast(1) + DayCell(monday, listOf(t, SlotStatus.SKIPPED))
+        assertEquals(2, stats(skipped, monday, 0).streak)
+        assertEquals(0, stats(cells.take(3) + DayCell(monday - 1, listOf(SlotStatus.SKIPPED)), monday, 0).streak)
+    }
+
+    @Test
+    fun openDosesSettleAsSkippedOnceTheirDayIsOver() {
+        val p = pill(times = listOf(8 * 60, 20 * 60))
+        val index = indexDoses(listOf(dose(monday - 1, 8 * 60), dose(monday, 8 * 60)))
+        val cells = buildCells(listOf(p), index, monday - 1, monday, monday, zone)
+        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.SKIPPED), cells[0].slots)
+        // Today's evening dose is still to come.
+        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.PENDING), cells[1].slots)
+    }
+
+    @Test
+    fun weekAndMonthCountSkipsAsNotTaken() {
+        val t = SlotStatus.TAKEN
+        val cells = (monday - 30 until monday).map { d ->
+            DayCell(d, if (d >= monday - 7) listOf(t, SlotStatus.SKIPPED) else listOf(t, t))
+        } + DayCell(monday, listOf(SlotStatus.PENDING))
+        val s = stats(cells, monday, 0)
+        assertEquals(50, s.week)
+        assertEquals(88, s.month) // 53 of 60
     }
 
     @Test
@@ -192,11 +219,100 @@ class ScheduleTest {
             ),
         )
         val cards = buildPastDay(listOf(daily, later, asNeeded), index, day, zone)
-        // The pill that hadn't started yet isn't there; the evening dose is still open to fill in.
+        // The pill that hadn't started yet isn't there; the missed evening dose shows as skipped, still open to mark taken.
         assertEquals(listOf(1L, 3L), cards.map { it.pill.id })
         assertEquals(Phase.DUE, cards[0].phase)
-        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.PENDING), cards[0].slots.map { it.status })
+        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.SKIPPED), cards[0].slots.map { it.status })
+        assertEquals(20 * 60, cards[0].target?.minute)
         assertEquals(Phase.AS_NEEDED, cards[1].phase)
         assertEquals(1, cards[1].takenToday)
+    }
+
+    // ── Edits apply from the day they're made ────────────────────────────────────────────────
+
+    @Test
+    fun addedTimeStartsTodayAndLeavesEarlierDaysAlone() {
+        val old = pill(times = listOf(20 * 60))
+        val p = old.revise(old.copy(times = listOf(8 * 60, 20 * 60)), at(monday, 12))
+        assertEquals(listOf(20 * 60), p.slotsOn(monday - 1, zone))
+        // 08:00 had long gone by noon, so today doesn't owe it.
+        assertEquals(listOf(20 * 60), p.slotsOn(monday, zone))
+        assertEquals(listOf(8 * 60, 20 * 60), p.slotsOn(monday + 1, zone))
+        val index = indexDoses(listOf(dose(monday - 1, 20 * 60)))
+        assertTrue(buildCells(listOf(p), index, monday - 1, monday - 1, monday, zone).single().complete)
+    }
+
+    @Test
+    fun movedTimeKeepsEarlierDaysAtTheOldTime() {
+        val old = pill(times = listOf(23 * 60))
+        val p = old.revise(old.copy(times = listOf(22 * 60)), at(monday, 12))
+        assertEquals(listOf(23 * 60), p.slotsOn(monday - 1, zone))
+        assertEquals(listOf(22 * 60), p.slotsOn(monday, zone))
+    }
+
+    @Test
+    fun theEditDayKeepsSlotsThatHadAlreadyPassed() {
+        val old = pill(times = listOf(8 * 60, 20 * 60))
+        val p = old.revise(old.copy(times = listOf(9 * 60, 21 * 60 + 30)), at(monday, 12))
+        assertEquals(listOf(8 * 60, 21 * 60 + 30), p.slotsOn(monday, zone))
+        // Both had long gone by 22:00, so the day stays as it was.
+        val late = old.revise(old.copy(times = listOf(9 * 60, 21 * 60 + 30)), at(monday, 22))
+        assertEquals(listOf(8 * 60, 20 * 60), late.slotsOn(monday, zone))
+    }
+
+    @Test
+    fun movingADoseAlreadyTakenTodayDoesNotAskForItAgain() {
+        val old = pill(times = listOf(7 * 60))
+        val p = old.revise(old.copy(times = listOf(21 * 60)), at(monday, 12))
+        assertEquals(listOf(7 * 60), p.slotsOn(monday, zone))
+        assertEquals(listOf(21 * 60), p.slotsOn(monday + 1, zone))
+        // Dropping the morning dose after taking it still leaves the evening one owed.
+        val two = pill(times = listOf(8 * 60, 20 * 60))
+        val one = two.revise(two.copy(times = listOf(20 * 60)), at(monday, 12))
+        assertEquals(listOf(8 * 60, 20 * 60), one.slotsOn(monday, zone))
+    }
+
+    @Test
+    fun optionalAmountAndStrengthHoldForTheDaysTheyApplied() {
+        val old = pill(times = listOf(8 * 60)).copy(amount = 1.0, strength = "200 mg")
+        val p = old.revise(old.copy(amount = 2.0, strength = "400 mg", optional = true), at(monday, 9))
+        assertEquals(1.0, p.asOf(monday - 1).amount, 0.0)
+        assertEquals("200 mg", p.asOf(monday - 1).strength)
+        assertEquals(2.0, p.asOf(monday).amount, 0.0)
+        // Missed while it was required: still counted.
+        assertEquals(listOf(SlotStatus.SKIPPED), buildCells(listOf(p), emptyMap(), monday - 1, monday - 1, monday, zone).single().slots)
+        assertTrue(buildCells(listOf(p), emptyMap(), monday, monday, monday, zone).single().slots.isEmpty())
+        assertEquals(1.0, buildPastDay(listOf(p), emptyMap(), monday - 1, zone).single().pill.amount, 0.0)
+    }
+
+    @Test
+    fun scheduleChangeKeepsEarlierDays() {
+        val old = pill(times = listOf(8 * 60))
+        val p = old.revise(old.copy(schedule = ScheduleType.WEEKDAYS, weekdays = 0b0000001), at(monday + 1, 7)) // Mondays only
+        assertTrue(p.isActiveOn(monday))
+        assertFalse(p.isActiveOn(monday + 2))
+        assertTrue(p.isActiveOn(monday + 7))
+    }
+
+    @Test
+    fun cosmeticEditsAndUnstartedPillsKeepNoHistory() {
+        val old = pill(times = listOf(8 * 60))
+        assertTrue(old.revise(old.copy(name = "Renamed", color = 3, notes = "with food"), at(monday, 12)).history.isEmpty())
+        val fresh = pill(times = listOf(8 * 60), start = monday)
+        assertTrue(fresh.revise(fresh.copy(times = listOf(9 * 60)), at(monday, 12)).history.isEmpty())
+        val later = pill(times = listOf(8 * 60), start = monday + 3)
+        assertTrue(later.revise(later.copy(times = listOf(9 * 60)), at(monday, 12)).history.isEmpty())
+    }
+
+    @Test
+    fun editingAgainTheSameDayReplacesTheFirstEdit() {
+        val old = pill(times = listOf(20 * 60))
+        val once = old.revise(old.copy(times = listOf(21 * 60)), at(monday, 9))
+        val twice = once.revise(once.copy(times = listOf(22 * 60)), at(monday, 15))
+        assertEquals(1, twice.history.size)
+        assertEquals(listOf(20 * 60), twice.slotsOn(monday - 1, zone))
+        assertEquals(listOf(22 * 60), twice.slotsOn(monday, zone))
+        // The editor sends a pill without history; saving keeps what's stored.
+        assertEquals(twice.history, twice.revise(twice.copy(history = emptyList(), name = "x"), at(monday + 1, 9)).history)
     }
 }

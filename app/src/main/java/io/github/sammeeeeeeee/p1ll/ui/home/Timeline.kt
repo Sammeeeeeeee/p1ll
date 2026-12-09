@@ -79,6 +79,7 @@ import io.github.sammeeeeeeee.p1ll.domain.Slot
 import io.github.sammeeeeeeee.p1ll.domain.SlotStatus
 import io.github.sammeeeeeeee.p1ll.ui.Describe
 import io.github.sammeeeeeeee.p1ll.ui.Fmt
+import io.github.sammeeeeeeee.p1ll.ui.components.DoseMark
 import io.github.sammeeeeeeee.p1ll.ui.components.Icons
 import io.github.sammeeeeeeee.p1ll.ui.components.PillGlyph
 import io.github.sammeeeeeeee.p1ll.ui.components.tappable
@@ -175,7 +176,8 @@ fun DoseRowView(
     val nowMinute = now.hour * 60 + now.minute
     val past = !live || slot.minute <= nowMinute
     val due = slot.status == SlotStatus.PENDING && past && live
-    val missed = slot.status == SlotStatus.PENDING && !live
+    // On an earlier day anything not taken has settled as skipped, and can still be marked taken.
+    val missed = slot.status != SlotStatus.TAKEN && !live
     val done = slot.status != SlotStatus.PENDING
     val rail = if (past) Rail.SOLID else Rail.DASHED
 
@@ -228,31 +230,20 @@ fun DoseRowView(
                 top = if (first) Rail.NONE else rail,
                 bottom = if (last) Rail.NONE else rail,
                 onTap = {
-                    if (slot.status == SlotStatus.PENDING) onTake(slot) else onUntake(slot)
+                    if (slot.status == SlotStatus.PENDING || missed) onTake(slot) else onUntake(slot)
                 },
                 modifier = Modifier.width(RailWidth).fillMaxHeight(),
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).padding(top = 11.dp, bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PillGlyph(
-                        pill.shape,
-                        color,
-                        (if (row.primary) Modifier.shared("glyph-${pill.id}") else Modifier)
-                            .size(20.dp)
-                            .graphicsLayer { alpha = glyphAlpha },
-                        badge = false,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        pill.name,
-                        style = Type.headline,
-                        color = nameColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (row.primary) Modifier.shared("name-${pill.id}") else Modifier,
-                    )
-                }
+                Text(
+                    pill.name,
+                    style = Type.headline,
+                    color = nameColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (row.primary) Modifier.shared("name-${pill.id}") else Modifier,
+                )
                 val m = meta(pill, showStock = row.primary)
                 if (m.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
@@ -260,6 +251,15 @@ fun DoseRowView(
                 }
             }
             Spacer(Modifier.width(8.dp))
+            DoseMark(
+                pill.amount,
+                pill.unit,
+                pill.shape,
+                color,
+                Modifier.padding(top = 13.dp, bottom = 12.dp).graphicsLayer { alpha = glyphAlpha },
+                strength = pill.strength,
+                glyph = if (row.primary) Modifier.shared("glyph-${pill.id}") else Modifier,
+            )
             Box(Modifier.heightIn(min = 46.dp).padding(top = 5.dp), contentAlignment = Alignment.TopEnd) {
                 val trailing: Trailing? = when {
                     due -> Trailing.Take
@@ -279,11 +279,14 @@ fun DoseRowView(
                     contentAlignment = Alignment.CenterEnd,
                     label = "trailing",
                 ) { t ->
-                    when (t) {
-                        Trailing.Take -> ActionChip("Take", Icons.Check, color, onColor(color)) { onTake(slot) }
-                        Trailing.Fill -> ActionChip("Taken", Icons.Check, c.raised, c.ink) { onTake(slot) }
-                        is Trailing.Text -> Text(t.text, style = Type.small, color = c.ink3, modifier = Modifier.padding(top = 11.dp))
-                        null -> Unit
+                    // The gap after the dose mark comes and goes with the action, so the mark slides rather than jumps.
+                    Box(if (t != null) Modifier.padding(start = 10.dp) else Modifier) {
+                        when (t) {
+                            Trailing.Take -> ActionChip("Take", Icons.Check, color, onColor(color)) { onTake(slot) }
+                            Trailing.Fill -> ActionChip("Taken", Icons.Check, c.raised, c.ink) { onTake(slot) }
+                            is Trailing.Text -> Text(t.text, style = Type.small, color = c.ink3, modifier = Modifier.padding(top = 11.dp))
+                            null -> Unit
+                        }
                     }
                 }
             }
@@ -304,10 +307,9 @@ private sealed interface Trailing {
 @Composable
 private fun meta(pill: Pill, showStock: Boolean): String {
     val parts = mutableListOf<String>()
-    if (pill.dosage.isNotBlank()) parts += pill.dosage.trim()
     if (pill.optional) parts += "optional"
     val stock = pill.stock
-    if (showStock && stock != null && pill.refillAt != null && stock <= pill.refillAt) parts += "$stock left"
+    if (showStock && stock != null && pill.refillAt != null && stock <= pill.refillAt) parts += "${Fmt.amount(stock)} left"
     return parts.joinToString(", ")
 }
 
@@ -348,7 +350,8 @@ private fun Node(
     val c = P1ll.colors
     val railPhase = LocalRailPhase.current
     val railColor = lerp(c.line, c.ink3, 0.3f)
-    val nodeBg = if (due) wash(color, c.dark, c.surface) else c.bg
+    val tint = wash(color, c.dark, c.surface)
+    val nodeBg = if (due) tint else c.bg
     val fill by animateFloatAsState(if (status == SlotStatus.TAKEN) 1f else 0f, spring(0.55f, 420f), label = "node")
     val check by animateFloatAsState(
         if (status == SlotStatus.TAKEN) 1f else 0f,
@@ -405,8 +408,9 @@ private fun Node(
                         style = Stroke(if (due) 2.5.dp.toPx() else 2.dp.toPx()),
                     )
                     if (due) drawCircle(color.copy(alpha = 0.18f), r - 2.dp.toPx(), center)
-                    if (fill > 0f) drawCircle(color, (r + 1.dp.toPx()) * fill, center)
-                    if (check > 0f) drawCheck(checkPath, center, r, check, onColor(color))
+                    // Taken settles into a pale disc with a tick in the pill's colour, so done doses stay quieter than due ones.
+                    if (fill > 0f) drawCircle(tint, (r + 1.dp.toPx()) * fill, center)
+                    if (check > 0f) drawCheck(checkPath, center, r, check, color)
                 }
             }
             if (burst.value < 1f) drawBurst(center, r, burst.value, color)
@@ -503,13 +507,12 @@ fun QuietRow(
                         card.takenToday == 1 -> "taken $last"
                         else -> "${card.takenToday} taken, last $last"
                     }
-                    listOfNotNull(pill.dosage.takeIf { it.isNotBlank() }, taken).joinToString(", ")
+                    taken.orEmpty()
                 }
                 onLog != null -> {
                     val last = card.lastTakenAt
                     val lastText = last?.let { "taken ${Fmt.ago((now.toInstant().toEpochMilli() - it) / 60_000)}" }
-                    listOfNotNull(pill.dosage.takeIf { it.isNotBlank() }, lastText, if (card.takenToday > 1) "${card.takenToday} today" else null)
-                        .joinToString(", ")
+                    listOfNotNull(lastText, if (card.takenToday > 1) "${card.takenToday} today" else null).joinToString(", ")
                 }
                 else -> card.next?.let { Describe.whenNext(context, it, now).replaceFirstChar(Char::titlecase) } ?: Describe.schedule(pill)
             }
@@ -517,6 +520,8 @@ fun QuietRow(
         }
         if (onLog != null) {
             Spacer(Modifier.width(8.dp))
+            DoseMark(pill.amount, pill.unit, pill.shape, color, strength = pill.strength)
+            Spacer(Modifier.width(10.dp))
             var logged by remember { mutableIntStateOf(0) }
             LaunchedEffect(logged) {
                 if (logged > 0) {
