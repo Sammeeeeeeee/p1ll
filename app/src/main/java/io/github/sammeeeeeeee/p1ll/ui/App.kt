@@ -60,7 +60,8 @@ fun App(vm: AppViewModel) {
 
     fun take(pill: Pill, slot: Slot) {
         val state = vm.home.value
-        val completes = !pill.optional && state.left == 1 && slot.status == SlotStatus.PENDING && slot.day == state.day
+        val open = slot.status == SlotStatus.PENDING || (!state.isToday && slot.status == SlotStatus.SKIPPED)
+        val completes = !pill.optional && state.left == 1 && open && slot.day == state.day
         if (completes) feedback.complete() else feedback.taken(state.takenToday + 1)
         // The ripple runs out from today's square, so it only plays for today.
         if (!pill.optional && state.isToday) scope.launch { wave.play(strong = completes) }

@@ -108,7 +108,7 @@ class Store(private val context: Context, val db: P1llDb, val settings: Settings
             at = dose.at,
             newly = slot.status != SlotStatus.TAKEN,
             before = before,
-            after = buildCells(pills, indexDoses(doses), day, day, zone).first(),
+            after = buildCells(pills, indexDoses(doses), day, day, today(zone), zone).first(),
             takenOnDay = doses.count { it.status == DoseStatus.TAKEN },
         )
     }
@@ -122,7 +122,9 @@ class Store(private val context: Context, val db: P1llDb, val settings: Settings
     }
 
     private suspend fun dayCell(pills: List<Pill>, day: Long, zone: ZoneId): DayCell =
-        buildCells(pills, indexDoses(db.doses().between(day, day)), day, day, zone).first()
+        buildCells(pills, indexDoses(db.doses().between(day, day)), day, day, today(zone), zone).first()
+
+    private fun today(zone: ZoneId) = ZonedDateTime.now(zone).toLocalDate().toEpochDay()
 
     suspend fun clear(doseId: Long) {
         val dose = db.doses().get(doseId) ?: return

@@ -18,7 +18,8 @@ Pill tracker for Android. A year chart shows one square per day, split into one 
 - Editing a pill's times, schedule, amount, strength or optional flag applies from that day; earlier days keep what they had
 - End dates, with history kept
 - Optional pills, never counted as missed
-- Taken share over the last 7 and 30 days; skipped and missed doses both count against it and break the streak
+- Taken share over the last 7 and 30 days; skips count against it and break the streak
+- A dose left open when its day ends counts as skipped; it can still be marked taken from that day
 - Supply count with a refill warning
 - Swipe right to take, left to skip, including doses already ticked
 - Page back through earlier days with the arrows, a sideways swipe on the header, or a tap on the chart; tap a dose there to edit that day

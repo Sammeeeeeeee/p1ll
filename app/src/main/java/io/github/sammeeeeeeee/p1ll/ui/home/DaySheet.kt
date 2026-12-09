@@ -37,6 +37,7 @@ import io.github.sammeeeeeeee.p1ll.domain.buildCells
 import io.github.sammeeeeeeee.p1ll.domain.isActiveOn
 import io.github.sammeeeeeeee.p1ll.domain.on
 import io.github.sammeeeeeeee.p1ll.domain.plan
+import io.github.sammeeeeeeee.p1ll.domain.settled
 import io.github.sammeeeeeeee.p1ll.ui.Fmt
 import io.github.sammeeeeeeee.p1ll.ui.Snapshot
 import io.github.sammeeeeeeee.p1ll.ui.components.Chip
@@ -70,12 +71,12 @@ fun DaySheet(
     val feedback = LocalFeedback.current
     val zone = snapshot.now.zone
     val pills = snapshot.pills.filter { pillId == null || it.id == pillId }
-    val rows = pills.filter { !it.asOf(day).asNeeded }.flatMap { p -> p.plan(day, zone, snapshot.index).map { p to it } }
+    val rows = pills.filter { !it.asOf(day).asNeeded }.flatMap { p -> p.plan(day, zone, snapshot.index).settled(snapshot.today).map { p to it } }
         .sortedBy { it.second.minute }
     val extras = pills.filter { it.asOf(day).asNeeded }.flatMap { p ->
         snapshot.index.on(p.id, day).filter { it.status == DoseStatus.TAKEN }.map { p to it }
     }.sortedBy { it.second.at }
-    val cell = buildCells(pills, snapshot.index, day, day, zone, includeOptional = pillId != null).first()
+    val cell = buildCells(pills, snapshot.index, day, day, snapshot.today, zone, includeOptional = pillId != null).first()
     val accent = if (pillId != null && pills.isNotEmpty()) pillColor(pills.first().color, c.dark) else c.accent
     val editable = day <= snapshot.today
     val loggable = if (editable) pills.filter { it.asOf(day).asNeeded && it.isActiveOn(day) } else emptyList()

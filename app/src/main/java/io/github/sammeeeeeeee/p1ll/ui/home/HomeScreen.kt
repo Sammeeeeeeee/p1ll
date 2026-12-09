@@ -469,7 +469,7 @@ private fun Hero(state: HomeState, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
             val headline = when {
-                mode == HeroMode.COUNT && !state.isToday -> "missed"
+                mode == HeroMode.COUNT && !state.isToday -> "skipped"
                 mode == HeroMode.COUNT -> if (state.left == 1) "dose left" else "doses left"
                 mode == HeroMode.DONE -> "All done"
                 !state.isToday -> "Nothing scheduled"

@@ -176,7 +176,8 @@ fun DoseRowView(
     val nowMinute = now.hour * 60 + now.minute
     val past = !live || slot.minute <= nowMinute
     val due = slot.status == SlotStatus.PENDING && past && live
-    val missed = slot.status == SlotStatus.PENDING && !live
+    // On an earlier day anything not taken has settled as skipped, and can still be marked taken.
+    val missed = slot.status != SlotStatus.TAKEN && !live
     val done = slot.status != SlotStatus.PENDING
     val rail = if (past) Rail.SOLID else Rail.DASHED
 
@@ -229,7 +230,7 @@ fun DoseRowView(
                 top = if (first) Rail.NONE else rail,
                 bottom = if (last) Rail.NONE else rail,
                 onTap = {
-                    if (slot.status == SlotStatus.PENDING) onTake(slot) else onUntake(slot)
+                    if (slot.status == SlotStatus.PENDING || missed) onTake(slot) else onUntake(slot)
                 },
                 modifier = Modifier.width(RailWidth).fillMaxHeight(),
             )

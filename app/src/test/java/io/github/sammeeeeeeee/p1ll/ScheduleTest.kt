@@ -108,7 +108,7 @@ class ScheduleTest {
             pill(2, optional = true),
             pill(3, schedule = ScheduleType.AS_NEEDED, times = emptyList()),
         )
-        val cells = buildCells(pills, indexDoses(listOf(dose(monday, 8 * 60))), monday, monday, zone)
+        val cells = buildCells(pills, indexDoses(listOf(dose(monday, 8 * 60))), monday, monday, monday, zone)
         assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.PENDING), cells.single().slots)
     }
 
@@ -130,6 +130,16 @@ class ScheduleTest {
         val skipped = cells.dropLast(1) + DayCell(monday, listOf(t, SlotStatus.SKIPPED))
         assertEquals(2, stats(skipped, monday, 0).streak)
         assertEquals(0, stats(cells.take(3) + DayCell(monday - 1, listOf(SlotStatus.SKIPPED)), monday, 0).streak)
+    }
+
+    @Test
+    fun openDosesSettleAsSkippedOnceTheirDayIsOver() {
+        val p = pill(times = listOf(8 * 60, 20 * 60))
+        val index = indexDoses(listOf(dose(monday - 1, 8 * 60), dose(monday, 8 * 60)))
+        val cells = buildCells(listOf(p), index, monday - 1, monday, monday, zone)
+        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.SKIPPED), cells[0].slots)
+        // Today's evening dose is still to come.
+        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.PENDING), cells[1].slots)
     }
 
     @Test
@@ -209,10 +219,11 @@ class ScheduleTest {
             ),
         )
         val cards = buildPastDay(listOf(daily, later, asNeeded), index, day, zone)
-        // The pill that hadn't started yet isn't there; the evening dose is still open to fill in.
+        // The pill that hadn't started yet isn't there; the missed evening dose shows as skipped, still open to mark taken.
         assertEquals(listOf(1L, 3L), cards.map { it.pill.id })
         assertEquals(Phase.DUE, cards[0].phase)
-        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.PENDING), cards[0].slots.map { it.status })
+        assertEquals(listOf(SlotStatus.TAKEN, SlotStatus.SKIPPED), cards[0].slots.map { it.status })
+        assertEquals(20 * 60, cards[0].target?.minute)
         assertEquals(Phase.AS_NEEDED, cards[1].phase)
         assertEquals(1, cards[1].takenToday)
     }
@@ -228,7 +239,7 @@ class ScheduleTest {
         assertEquals(listOf(20 * 60), p.slotsOn(monday, zone))
         assertEquals(listOf(8 * 60, 20 * 60), p.slotsOn(monday + 1, zone))
         val index = indexDoses(listOf(dose(monday - 1, 20 * 60)))
-        assertTrue(buildCells(listOf(p), index, monday - 1, monday - 1, zone).single().complete)
+        assertTrue(buildCells(listOf(p), index, monday - 1, monday - 1, monday, zone).single().complete)
     }
 
     @Test
@@ -268,9 +279,9 @@ class ScheduleTest {
         assertEquals(1.0, p.asOf(monday - 1).amount, 0.0)
         assertEquals("200 mg", p.asOf(monday - 1).strength)
         assertEquals(2.0, p.asOf(monday).amount, 0.0)
-        // Missed while it was required: still missed.
-        assertEquals(listOf(SlotStatus.PENDING), buildCells(listOf(p), emptyMap(), monday - 1, monday - 1, zone).single().slots)
-        assertTrue(buildCells(listOf(p), emptyMap(), monday, monday, zone).single().slots.isEmpty())
+        // Missed while it was required: still counted.
+        assertEquals(listOf(SlotStatus.SKIPPED), buildCells(listOf(p), emptyMap(), monday - 1, monday - 1, monday, zone).single().slots)
+        assertTrue(buildCells(listOf(p), emptyMap(), monday, monday, monday, zone).single().slots.isEmpty())
         assertEquals(1.0, buildPastDay(listOf(p), emptyMap(), monday - 1, zone).single().pill.amount, 0.0)
     }
 

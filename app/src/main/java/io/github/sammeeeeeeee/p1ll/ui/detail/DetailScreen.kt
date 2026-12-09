@@ -89,7 +89,7 @@ fun DetailScreen(pillId: Long, snapshot: Snapshot, actions: DetailActions) {
     val color = pillColor(pill.color, c.dark)
     val today = snapshot.today
     val cells = remember(snapshot, pill) {
-        buildCells(listOf(pill), snapshot.index, maxOf(today - CHART_DAYS, minOf(pill.startDay, today) - 7 * 8), today, snapshot.now.zone, includeOptional = true)
+        buildCells(listOf(pill), snapshot.index, maxOf(today - CHART_DAYS, minOf(pill.startDay, today) - 7 * 8), today, today, snapshot.now.zone, includeOptional = true)
     }
     val stat = remember(cells) {
         stats(cells, today, snapshot.doses.count { it.pillId == pill.id && it.status == DoseStatus.TAKEN })

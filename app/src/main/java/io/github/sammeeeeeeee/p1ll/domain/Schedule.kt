@@ -114,6 +114,13 @@ fun DoseStatus.toSlot() = when (this) {
 fun Pill.plan(day: Long, zone: ZoneId, index: DoseIndex): List<Slot> =
     matchSlots(id, day, slotsOn(day, zone), index.on(id, day))
 
+/**
+ * Once its day is over, a dose nobody took or skipped shows as skipped. Nothing is stored, so a
+ * reminder still open after midnight keeps working and the dose can still be marked taken.
+ */
+fun List<Slot>.settled(today: Long): List<Slot> =
+    map { if (it.status == SlotStatus.PENDING && it.day < today) it.copy(status = SlotStatus.SKIPPED) else it }
+
 fun slotTime(day: Long, minute: Int, zone: ZoneId): ZonedDateTime =
     LocalDate.ofEpochDay(day).atTime(minute / 60, minute % 60).atZone(zone)
 
@@ -168,13 +175,14 @@ fun buildCells(
     index: DoseIndex,
     from: Long,
     to: Long,
+    today: Long,
     zone: ZoneId,
     includeOptional: Boolean = false,
 ): List<DayCell> {
     return (from..to).map { day ->
         val slots = pills
             .filter { p -> p.asOf(day).let { !it.asNeeded && (includeOptional || !it.optional) } }
-            .flatMap { it.plan(day, zone, index) }
+            .flatMap { it.plan(day, zone, index).settled(today) }
             .sortedBy { it.minute }
             .map { it.status }
         DayCell(day, slots)
@@ -208,8 +216,8 @@ fun stats(cells: List<DayCell>, today: Long, taken: Int): Stats {
 }
 
 /**
- * An earlier day as it stands now: every pill that was due, with missed doses still pending so
- * they can be filled in. As-needed pills carry what was logged that day.
+ * An earlier day as it stands now: every pill that was due, with anything not taken settled as
+ * skipped, and still open to be marked taken. As-needed pills carry what was logged that day.
  */
 fun buildPastDay(pills: List<Pill>, index: DoseIndex, day: Long, zone: ZoneId): List<PillToday> =
     pills.filter { it.isActiveOn(day) }.mapNotNull { current ->
@@ -217,9 +225,9 @@ fun buildPastDay(pills: List<Pill>, index: DoseIndex, day: Long, zone: ZoneId): 
         val taken = index.on(pill.id, day).filter { it.status == DoseStatus.TAKEN }
         val last = taken.maxOfOrNull { it.at }
         if (pill.asNeeded) return@mapNotNull PillToday(pill, emptyList(), Phase.AS_NEEDED, null, null, taken.size, last)
-        val slots = current.plan(day, zone, index)
+        val slots = current.plan(day, zone, index).settled(day + 1)
         if (slots.isEmpty()) return@mapNotNull null
-        val target = slots.firstOrNull { it.status == SlotStatus.PENDING }
+        val target = slots.firstOrNull { it.status != SlotStatus.TAKEN }
         PillToday(pill, slots, if (target == null) Phase.DONE else Phase.DUE, target, null, taken.size, last)
     }.sortedWith(compareBy<PillToday> { it.phase.ordinal }.thenBy { it.pill.name.lowercase() })
 
